@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estudio de voz · prueba de canal</title>
+<style>
+  :root { --fondo:#16171A; --panel:#202226; --borde:#33363C; --texto:#E8E8EA; --apagado:#8A8D93; --acento:#F2A93B; --ok:#5CC98A; --mal:#E8685A; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--fondo); color:var(--texto); font:14px/1.45 system-ui, sans-serif; padding:18px; }
+  h1 { font-size:16px; margin:0 0 4px; }
+  p { margin:0 0 12px; color:var(--apagado); }
+  ol { list-style:none; padding:0; margin:0 0 16px; display:grid; gap:6px; }
+  li { background:var(--panel); border:1px solid var(--borde); border-radius:8px; padding:8px 10px; display:grid; grid-template-columns:20px 1fr; gap:8px; }
+  li .detalle { grid-column:2; color:var(--apagado); font-size:12.5px; word-break:break-all; }
+  .ok::before { content:"✓"; color:var(--ok); font-weight:700; }
+  .mal::before { content:"✕"; color:var(--mal); font-weight:700; }
+  .pend::before { content:"…"; color:var(--apagado); }
+  label { display:grid; gap:4px; margin-bottom:10px; color:var(--apagado); font-size:12.5px; }
+  input, textarea { background:var(--panel); color:var(--texto); border:1px solid var(--borde); border-radius:6px; padding:8px; font:inherit; }
+  textarea { min-height:70px; resize:vertical; }
+  .botones { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  button { font:inherit; font-weight:600; padding:9px 10px; border-radius:8px; border:1px solid var(--borde); background:var(--panel); color:var(--texto); cursor:pointer; }
+  button.principal { background:var(--acento); border-color:var(--acento); color:#1A1205; }
+  button:disabled { opacity:.45; cursor:default; }
+  .estado { margin-top:12px; min-height:20px; }
+</style>
+</head>
+<body>
+<h1>Estudio de voz · prueba de canal</h1>
+<p>Esta ventana comprueba si puede hablar con Shorts animados y con Gemini. No guarda nada salvo tu clave, solo en este navegador.</p>
+
+<ol>
+  <li id="c-abierta" class="pend">Abierta desde Shorts animados<span class="detalle"></span></li>
+  <li id="c-aislada" class="pend">Ventana libre (no encerrada por claude.ai)<span class="detalle"></span></li>
+  <li id="c-almacen" class="pend">Puede guardar en el navegador (respaldo)<span class="detalle"></span></li>
+  <li id="c-guion" class="pend">Recibió el texto de la app<span class="detalle"></span></li>
+  <li id="c-gemini" class="pend">Llega a Gemini con tu clave<span class="detalle"></span></li>
+  <li id="c-regreso" class="pend">La app confirmó que recibió el audio<span class="detalle"></span></li>
+</ol>
+
+<label>Texto recibido<textarea id="texto" placeholder="Llegará desde la app…"></textarea></label>
+<label>Clave de Gemini (opcional para la prueba; se guarda solo aquí)<input id="clave" type="password" placeholder="AIza…" autocomplete="off"></label>
+<div class="botones">
+  <button id="tono">Devolver tono de prueba</button>
+  <button id="gemini" class="principal">Generar con Gemini y devolver</button>
+</div>
+<div class="estado" id="estado"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const marcar = (id, bien, detalle = "") => { const li = $(id); li.className = bien ? "ok" : "mal"; li.querySelector(".detalle").textContent = detalle; };
+const estado = (t) => { $("estado").textContent = t; };
+const app = window.opener;
+let origenApp = null;
+
+// 1. Diagnóstico de la ventana
+marcar("c-abierta", Boolean(app), app ? "" : "Ábrela con el botón de la app, no escribiendo la dirección.");
+const encerrada = self.origin === "null";
+marcar("c-aislada", !encerrada, `origen: ${self.origin}`);
+let almacenOk = false;
+try { localStorage.setItem("estudio-voz:prueba", "1"); almacenOk = localStorage.getItem("estudio-voz:prueba") === "1"; localStorage.removeItem("estudio-voz:prueba"); } catch (e) { almacenOk = false; }
+let idbOk = false;
+try { const r = indexedDB.open("estudio-voz-prueba"); r.onsuccess = () => { idbOk = true; r.result.close(); marcar("c-almacen", almacenOk && idbOk, `localStorage ${almacenOk ? "sí" : "no"} · IndexedDB sí`); }; r.onerror = () => marcar("c-almacen", false, `localStorage ${almacenOk ? "sí" : "no"} · IndexedDB no`); } catch (e) { marcar("c-almacen", false, "IndexedDB no disponible"); }
+try { $("clave").value = localStorage.getItem("estudio-voz:clave") ?? ""; } catch {}
+$("clave").addEventListener("change", () => { try { localStorage.setItem("estudio-voz:clave", $("clave").value.trim()); } catch {} });
+
+const diag = { origen: self.origin, encerrada, almacen: almacenOk };
+if (app) app.postMessage({ tipo: "estudio:listo", diag }, "*");
+
+// 2. Mensajes de la app
+window.addEventListener("message", (e) => {
+  if (e.source !== app || !e.data || typeof e.data !== "object") return;
+  if (e.data.tipo === "estudio:guion") {
+    origenApp = e.origin;
+    $("texto").value = String(e.data.texto ?? "");
+    marcar("c-guion", true, `desde ${e.origin}`);
+  } else if (e.data.tipo === "estudio:recibido") {
+    marcar("c-regreso", true, e.data.nota ?? "");
+    estado("Listo. La ventana se cerrará en 3 segundos.");
+    setTimeout(() => window.close(), 3000);
+  }
+});
+
+// 3. Audio
+const wavDesdePCM = (pcm, tasa = 24000) => {
+  const v = new DataView(new ArrayBuffer(44 + pcm.byteLength));
+  const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + pcm.byteLength, true); w(8, "WAVE"); w(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, tasa, true);
+  v.setUint32(28, tasa * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, pcm.byteLength, true);
+  new Uint8Array(v.buffer, 44).set(new Uint8Array(pcm));
+  return v.buffer;
+};
+const tono = () => {
+  const tasa = 24000, n = tasa * 1.2, pcm = new Int16Array(n);
+  for (let i = 0; i < n; i++) pcm[i] = Math.sin(2 * Math.PI * 440 * i / tasa) * 8000 * Math.min(1, i / 600, (n - i) / 600);
+  return { wav: wavDesdePCM(pcm.buffer, tasa), segundos: n / tasa };
+};
+const devolver = ({ wav, segundos }, fuente) => {
+  if (!app) return estado("No hay app a la cual devolver el audio.");
+  app.postMessage({ tipo: "estudio:audio", fuente, wav, segundos, bloques: [{ id: "b1", inicio: 0, fin: segundos }] }, origenApp ?? "*", [wav]);
+  estado(`Audio enviado (${segundos.toFixed(2)} s). Esperando confirmación…`);
+};
+
+const buscarAudio = (o) => {
+  if (!o || typeof o !== "object") return null;
+  if ((o.type === "audio" || /^audio\//.test(o.mimeType ?? o.mime_type ?? "")) && typeof o.data === "string") return o.data;
+  if (o.inlineData?.data) return o.inlineData.data;
+  if (o.inline_data?.data) return o.inline_data.data;
+  for (const v of Object.values(o)) { const r = Array.isArray(v) ? v.map(buscarAudio).filter(Boolean).at(-1) : buscarAudio(v); if (r) return r; }
+  return null;
+};
+const gemini = async (texto, clave) => {
+  const base = "https://generativelanguage.googleapis.com/v1beta";
+  const cab = { "content-type": "application/json", "x-goog-api-key": clave };
+  const modelo = "gemini-3.8-flash-tts";
+  let r = await fetch(`${base}/interactions`, { method: "POST", headers: cab, body: JSON.stringify({
+    model: modelo, input: [{ type: "user_input", content: [{ type: "text", text: texto }] }],
+    response_format: { type: "audio" }, generation_config: { speech_config: [{ voice: "Charon" }] } }) });
+  let via = "interactions";
+  if (r.status === 404 || r.status === 405 || r.status === 400) {
+    via = "generateContent";
+    r = await fetch(`${base}/models/${modelo}:generateContent`, { method: "POST", headers: cab, body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text: texto }] }],
+      generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Charon" } } } } }) });
+  }
+  if (!r.ok) throw new Error(`Gemini respondió ${r.status} (${via}): ${(await r.text()).slice(0, 300)}`);
+  const b64 = buscarAudio(await r.json());
+  if (!b64) throw new Error(`Gemini no devolvió audio (${via}).`);
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const esWav = String.fromCharCode(...bytes.slice(0, 4)) === "RIFF";
+  const wav = esWav ? bytes.buffer : wavDesdePCM(bytes.buffer);
+  const datos = esWav ? bytes.byteLength - 44 : bytes.byteLength;
+  return { wav, segundos: datos / 48000, via };
+};
+
+$("tono").addEventListener("click", () => devolver(tono(), "tono"));
+$("gemini").addEventListener("click", async () => {
+  const clave = $("clave").value.trim(), texto = $("texto").value.trim();
+  if (!clave) return estado("Pega tu clave de Gemini para esta parte de la prueba.");
+  if (!texto) return estado("No hay texto.");
+  try { localStorage.setItem("estudio-voz:clave", clave); } catch {}
+  $("gemini").disabled = true; estado("Generando con Gemini…");
+  try {
+    const a = await gemini(texto.slice(0, 300), clave);
+    marcar("c-gemini", true, `vía ${a.via}, ${a.segundos.toFixed(2)} s`);
+    devolver(a, "gemini");
+  } catch (err) {
+    marcar("c-gemini", false, String(err.message ?? err));
+    estado("Gemini falló; el detalle está arriba.");
+  } finally { $("gemini").disabled = false; }
+});
+</script>
+</body>
+</html>
